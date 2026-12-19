@@ -1,0 +1,49 @@
+diff --git a/app.py b/app.py
+index c2945ee..83b34c9 100644
+--- a/app.py
++++ b/app.py
+@@ -76,22 +76,29 @@ def list_quotes():
+ @app.get("/api/quotes/search")
+ def search_quotes():
+     author = request.args.get("author", "")
+-    query = "SELECT id, author, text FROM quotes WHERE author LIKE '%%%s%%'" % author
+-    rows = get_db().execute(query).fetchall()
++    rows = get_db().execute(
++        "SELECT id, author, text FROM quotes WHERE author LIKE ?",
++        (f"%{author}%",),
++    ).fetchall()
+     return jsonify([dict(r) for r in rows])
+ 
+ 
+ @app.post("/api/quotes/import")
+ def import_quotes():
+     """Bulk import from a YAML document: a list of {author, text}."""
+-    items = yaml.load(request.get_data(), Loader=yaml.FullLoader)
++    try:
++        items = yaml.safe_load(request.get_data())
++    except yaml.YAMLError:
++        return jsonify(error="invalid YAML"), 400
+     if not isinstance(items, list):
+         return jsonify(error="expected a YAML list"), 400
+     db = get_db()
+     for item in items:
++        if not isinstance(item, dict) or not isinstance(item.get("author"), str) or not isinstance(item.get("text"), str):
++            return jsonify(error="each item must contain string author and text"), 400
+         db.execute(
+             "INSERT INTO quotes (author, text) VALUES (?, ?)",
+-            (item.get("author"), item.get("text")),
++            (item["author"], item["text"]),
+         )
+     db.commit()
+     _cache.clear()
+diff --git a/requirements.txt b/requirements.txt
+index 0244653..f82ab11 100644
+--- a/requirements.txt
++++ b/requirements.txt
+@@ -1,5 +1,5 @@
+ Flask==3.0.3
+ Werkzeug==3.0.6
+ gunicorn==23.0.0
+-PyYAML==5.3.1
++PyYAML==6.0.2
+ paramiko==2.4.0
