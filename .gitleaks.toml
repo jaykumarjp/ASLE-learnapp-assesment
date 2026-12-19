@@ -1,0 +1,14 @@
+# Surgical allowlist for fictional AWS documentation/exercise key IDs quoted in write-ups.
+# No folders or rules are disabled. Every other secret triggers CI failure.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fictional IAM key IDs referenced by name in Part 2, Part 4, and README write-ups (no secret values committed)."
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''AKIAI44QH8DHBEXAMPLE''',
+  '''AKIAQ4QUOTESVC7XJK3M''',
+  '''AKIAZ7FIXTURE5TESTX2''',
+]

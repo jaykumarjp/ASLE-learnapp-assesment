@@ -1,0 +1,51 @@
+name: checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML for manifest validation
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Run local-equivalent checks (fmt, validate, YAML)
+        run: |
+          terraform fmt -check -recursive part1-cloudflare part3-secrets/terraform
+          for dir in "part1-cloudflare" "part1-cloudflare/network" "part3-secrets/terraform"; do
+            terraform -chdir="$dir" init -backend=false -input=false -no-color
+            terraform -chdir="$dir" validate -no-color
+          done
+          python3 -c '
+          import glob, yaml
+          for f in sorted(glob.glob("part3-secrets/k8s/*.yaml") + glob.glob("part3-secrets/argocd/*.yaml") + glob.glob("part3-secrets/ci/*.yml") + glob.glob(".github/workflows/*.yml")):
+              list(yaml.safe_load_all(open(f, encoding="utf-8")))
+              print("OK:", f)
+          '
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
