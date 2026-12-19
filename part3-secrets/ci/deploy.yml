@@ -1,0 +1,65 @@
+name: orders-api-build-and-promote
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/orders-api/**"
+      - "services/orders-api/**"
+  push:
+    branches: [main]
+    paths:
+      - "apps/orders-api/**"
+      - "services/orders-api/**"
+
+# Least-privilege default token permissions for every job
+permissions:
+  contents: read
+
+jobs:
+  # Runs on PRs and main — NO AWS credentials, NO deploy rights
+  security-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan (gitleaks)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:v8.24.2 \
+            detect --source=/repo --redact --exit-code=1
+      - name: Build & scan container image (Trivy — fail on CRITICAL/HIGH fixable)
+        run: |
+          docker build -t orders-api:ci-${{ github.sha }} services/orders-api
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.59.1 \
+            image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed orders-api:ci-${{ github.sha }}
+
+  # Runs ONLY on main inside protected GitHub Environment `prod` (required reviewers enabled)
+  push-and-promote:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: security-checks
+    runs-on: ubuntu-latest
+    environment: prod
+    permissions:
+      contents: write # needed to bump image tag in GitOps repo (via branch protection ruleset)
+      id-token: write # needed for GitHub OIDC -> AWS STS
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Assume short-lived AWS deploy role via OIDC (no static keys)
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+        with:
+          role-to-assume: arn:aws:iam::111122223333:role/gha-orders-api-deploy
+          aws-region: eu-west-1
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2
+      - name: Build, scan, push immutable digest & bump GitOps overlay
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t "$REGISTRY/orders-api:$IMAGE_TAG" services/orders-api
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.59.1 \
+            image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "$REGISTRY/orders-api:$IMAGE_TAG"
+          docker push "$REGISTRY/orders-api:$IMAGE_TAG"
+          ./scripts/bump-image-digest.sh "$REGISTRY/orders-api:$IMAGE_TAG"

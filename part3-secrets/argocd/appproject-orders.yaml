@@ -1,0 +1,58 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: orders
+  namespace: argocd
+spec:
+  description: "Least-privilege project for the orders team (replaces default project)"
+  # Only allow approved GitOps repo
+  sourceRepos:
+    - https://github.com/learnapp/platform-gitops.git
+  # Strictly restrict deployment namespaces (staging + prod only)
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: orders-staging
+    - server: https://kubernetes.default.svc
+      namespace: orders
+  # Deny cluster-scoped resources by default (prevents ClusterRole/CRD escalation)
+  clusterResourceWhitelist: []
+  # Allow only standard namespace-scoped workload & secret-sync resources
+  namespaceResourceWhitelist:
+    - group: ""
+      kind: ConfigMap
+    - group: ""
+      kind: Service
+    - group: ""
+      kind: ServiceAccount
+    - group: apps
+      kind: Deployment
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: networking.k8s.io
+      kind: NetworkPolicy
+    - group: policy
+      kind: PodDisruptionBudget
+    - group: external-secrets.io
+      kind: SecretStore
+    - group: external-secrets.io
+      kind: ExternalSecret
+  roles:
+    - name: orders-dev
+      description: "Orders developers: view all, sync/rollback staging only"
+      policies:
+        - p, proj:orders:orders-dev, applications, get, orders/*, allow
+        - p, proj:orders:orders-dev, logs, get, orders/*, allow
+        - p, proj:orders:orders-dev, applications, sync, orders/orders-api-staging, allow
+        - p, proj:orders:orders-dev, applications, action/*, orders/orders-api-staging, allow
+      groups:
+        - orders-developers
+    - name: orders-lead
+      description: "Orders tech leads & platform on-call: sync/rollback prod"
+      policies:
+        - p, proj:orders:orders-lead, applications, get, orders/*, allow
+        - p, proj:orders:orders-lead, applications, sync, orders/*, allow
+        - p, proj:orders:orders-lead, applications, action/*, orders/*, allow
+        - p, proj:orders:orders-lead, logs, get, orders/*, allow
+      groups:
+        - orders-leads
+        - platform-engineers

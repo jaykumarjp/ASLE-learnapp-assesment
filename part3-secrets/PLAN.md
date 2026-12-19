@@ -1,0 +1,10 @@
+# Part 3, Task 5 — Phased Rollout Plan
+
+Goal: standardize ~25 services without a big-bang outage and eliminate the 2-day ticket bottleneck.
+
+| Phase | Timing | What Ships | What We Measure | Rollback Switch |
+|---|---|---|---|---|
+| **0. Emergency Hygiene** | Week 1 (This Week) | Rotate leaked `PSP_LIVE_KEY` (`apps/payments/values.yaml`) + `gha-deploy` key. Add GitHub secret-scanning push protection & inventory all existing K8s Secrets across namespaces. | Zero active plaintext keys in HEAD; push protection enabled; complete inventory sheet. | N/A (revoked keys must not be restored; keep short overlap during PSP key cutover). |
+| **1. Foundation & Pilot (`orders-api`)** | Weeks 2–3 | Install ESO + Stakater Reloader via Helm; apply `terraform/` (KMS, Secrets Manager, IRSA, OIDC) + `argocd/` + `ci/deploy.yml` for `orders-api` in **staging first**, then **prod**. Enable 30-day alternating-users rotation. | ESO `SyncSucceeded=True`, 0 DB auth errors during forced dry-run rotation, CI green via OIDC, deploy time & rotation time. | Keep old `orders-api-secrets` intact until 1 full week clean; revert Deployment `secretKeyRef` to old secret if needed. |
+| **2. Self-Service Onboarding (Next 24 Services)** | Weeks 4–8 (batches of 5/week) | Turn `terraform/` + `k8s/` + `argocd/` into a reusable Terraform module (`service-secrets`) + Helm template. Publish `DEV-GUIDE.md`. Start with **tier-1 sensitive services** (`payments`, `auth`), then standard APIs. | Services migrated (target 100%), median time to add a secret (<1 hour, no ticket), 0 secrets in Git/chat. | Per-service rollback independent of others (dual-read window during migration). |
+| **3. Rotate Existing Secrets & Retire Legacy** | Weeks 6–10 | Rotate every legacy static secret **one service at a time** (alternating users for DBs, dual-key overlap for vendor API keys like PSP). Delete shared "prod secrets" vault note, remove `gha-deploy` IAM user, restrict cluster-admin laptop access. | 0 remaining IAM access keys for CI; 100% secrets have owner + rotation cadence; CloudTrail alerts active. | Vendor dual-key window keeps old key active until 24h zero-error check, then revokes. |

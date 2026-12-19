@@ -1,0 +1,31 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: argocd-rbac-cm
+  namespace: argocd
+data:
+  # Default deny: authenticated users get read-only access unless explicitly granted
+  policy.default: role:readonly
+  policy.csv: |
+    # Developers (orders-developers SSO group): view prod + staging, sync/rollback staging ONLY
+    p, role:orders-dev, applications, get, orders/*, allow
+    p, role:orders-dev, logs, get, orders/*, allow
+    p, role:orders-dev, applications, sync, orders/orders-api-staging, allow
+    p, role:orders-dev, applications, action/*, orders/orders-api-staging, allow
+    p, role:orders-dev, applications, sync, orders/orders-api-prod, deny
+    p, role:orders-dev, applications, delete, orders/*, deny
+
+    # On-call / tech leads (orders-leads SSO group): sync & rollback staging and prod (no delete)
+    p, role:orders-lead, applications, get, orders/*, allow
+    p, role:orders-lead, logs, get, orders/*, allow
+    p, role:orders-lead, applications, sync, orders/*, allow
+    p, role:orders-lead, applications, action/*, orders/*, allow
+    p, role:orders-lead, applications, delete, orders/*, deny
+
+    # Platform engineers: full control within orders project
+    p, role:platform, applications, *, orders/*, allow
+    p, role:platform, projects, get, orders, allow
+
+    g, orders-developers, role:orders-dev
+    g, orders-leads, role:orders-lead
+    g, platform-engineers, role:platform
