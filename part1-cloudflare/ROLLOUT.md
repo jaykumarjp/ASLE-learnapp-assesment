@@ -18,7 +18,7 @@
 5. *Rollback:* keep a narrow rule-scoped **temporary `skip` override** for the single offending Managed Rule ID (never re-enable a blanket `/api/*` skip).
 
 ### Phase 3 — Origin Lockdown & Cloudflare Access (Week 1–2)
-1. **Turn on `Full (strict)` TLS + Authenticated Origin Pulls (mTLS)** in Cloudflare and ALB (permissive verification first if needed, confirming origin cert valid for `*.learnapp.example`).
+1. **Configure ALB mTLS trust store FIRST, then enable `Full (strict)` TLS + Authenticated Origin Pulls** in Cloudflare (avoids TLS handshake drops during cutover; verify origin cert covers `*.learnapp.example`).
 2. **Move `admin-tool` and rebuilt `wp-blog` behind Cloudflare Access + `cloudflared` Tunnel**; verify all 12 support staff + marketing log in via Google Workspace SSO + MFA. Disable SSH (`22`) and switch to SSM.
 3. **Audit ALB access logs for 7 days** to identify QA mobile builds hitting the raw ALB hostname; move QA to Access-protected `qa-api.learnapp.example`.
 4. **Flip `enable_cloudflare_only_ingress = true` in `alb-sg.tf`** to drop `0.0.0.0/0`. *Measure:* direct-to-ALB hits drop to `0`; Cloudflare-proxied `200`/`5xx` ratios stay flat. *Rollback:* flip boolean to `false` (`terraform apply` restores access in ~10s).

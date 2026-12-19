@@ -75,8 +75,9 @@ resource "aws_secretsmanager_secret_rotation" "orders_db" {
   rotation_lambda_arn = var.rotation_lambda_arn
 
   rotation_rules {
+    # Rotate every 30 days (avoid conflicting weekly cron expression — AWS runs schedule_expression
+    # literally, so a Sunday cron would rotate every 7 days instead of every 30 days).
     automatically_after_days = var.rotation_days
-    schedule_expression      = "cron(0 3 ? * SUN *)" # Low-traffic window: Sundays 03:00 UTC
     duration                 = "2h"
   }
 }

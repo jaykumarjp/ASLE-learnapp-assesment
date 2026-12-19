@@ -41,8 +41,9 @@ jobs:
     runs-on: ubuntu-latest
     environment: prod
     permissions:
-      contents: write # needed to bump image tag in GitOps repo (via branch protection ruleset)
-      id-token: write # needed for GitHub OIDC -> AWS STS
+      pull-requests: write # open image-bump PR rather than pushing straight to protected main
+      contents: write      # push bot branch only (main stays branch-protected)
+      id-token: write      # needed for GitHub OIDC -> AWS STS
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Assume short-lived AWS deploy role via OIDC (no static keys)
@@ -62,4 +63,5 @@ jobs:
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.59.1 \
             image --exit-code 1 --severity CRITICAL,HIGH --ignore-unfixed "$REGISTRY/orders-api:$IMAGE_TAG"
           docker push "$REGISTRY/orders-api:$IMAGE_TAG"
+          # Opens a bump PR on a bot branch (does not bypass main branch protection)
           ./scripts/bump-image-digest.sh "$REGISTRY/orders-api:$IMAGE_TAG"
