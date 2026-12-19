@@ -25,7 +25,7 @@ End-to-end security assessment, incident response, secret management, vulnerabil
 
 - **Raw reference files intentionally omitted** per assignment instructions: `http-requests.jsonl`, `cloudtrail.jsonl`, `leaked-commit.diff`, `platform-gitops/`, `ai-draft/`, `quote-service.bundle` (and its clone), and the assignment PDF.
 - **Fictional key IDs:** Only fictional key **IDs** (zero secret values) are referenced in write-ups; `.gitleaks.toml` allowlists those exact 4 strings (no folder allowlists, scan fully enabled).
-- **Part 4 scanner note:** Docker, `trivy`, `gitleaks`, and `semgrep` were not installed locally on Windows; scans used `checkov 3.4.15`, `detect-secrets 1.5.55`, Git history search, and manual review. CI (`checks.yml`) uses `gitleaks` + Terraform + YAML checks.
+- **Part 4 scanner note:** Docker (`trivy image`) was skipped (requires Admin + reboot for WSL2) and worked statically from `Dockerfile`. Scans used `checkov 3.4.15`, `detect-secrets 1.5.55`, `git` history, `pip-audit 2.10.1`, `bandit 1.9.4`, and manual review (AI assisted FPA).
 - **No `terraform apply` executed:** All Terraform is validated statically (`terraform fmt -check` and `terraform validate`). In `part3-secrets/terraform/`, `rotation_lambda_arn` and `github_oidc_provider_arn` are parameterized inputs pointing to shared account resources.
 
 ## Running Automated Checks Locally

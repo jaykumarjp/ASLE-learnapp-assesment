@@ -7,8 +7,10 @@
 
 ## Real Mistakes Caught During Review
 
-1. **Automated scanner blind spots & Windows execution quirk (Part 4 & Setup):**
-   - When running Checkov `github_actions` on `quote-service`, Checkov reported **`Passed checks: 20, Failed checks: 0`** — completely missing the Critical `pull_request_target` + checkout PR head + admin OIDC role chain. Similarly, Checkov's secret scanner missed the real leaked AWS key in Git commit `9452476` because it only scanned `HEAD`, and `detect-secrets` flagged `http_tokens = "optional"` and GitHub's public OIDC thumbprint as secrets. Manual review of every file and full Git history caught all of these.
+1. **Automated scanner blind spots & FPA (Part 4):**
+   - **AI was used to accelerate FPA** across 5 real scans (`checkov 3.4.15`, `detect-secrets 1.5.55`, `git log`, `pip-audit 2.10.1`, `bandit 1.9.4`); every verdict was verified manually.
+   - Checkov `github_actions` reported **`Passed checks: 20, Failed checks: 0`** — completely missing the Critical `pull_request_target` + checkout PR head + admin OIDC role chain. Checkov also missed port `5432` open to `0.0.0.0/0` and the real leaked AWS key in Git commit `9452476` (HEAD-only scan).
+   - `bandit 1.9.4` inverted severities — rating the harmless MD5 cache key (`app.py:50`) **`HIGH/HIGH`**, while rating SQLi (`B608`) `MEDIUM/LOW` and YAML RCE (`B506`) `MEDIUM/HIGH`. `detect-secrets` flagged `http_tokens = "optional"` and GitHub's public OIDC thumbprint as secrets. `pip-audit` flagged 39 dev-only CVEs not shipped in the production image.
 2. **Initial PowerShell file redirect encoding bug (Part 4 `fixes.diff`):**
    - Exporting `fixes.diff` with PowerShell `>` produced UTF-16LE encoding and broke standard Unix/Git diff readers. Caught immediately by inspecting the raw leading bytes (`BOM`) and re-exported with `git diff --output=...` (pure UTF-8, zero BOM).
 3. **Catching the school-NAT false positive & slow-and-low voucher oracle (Part 1):**
