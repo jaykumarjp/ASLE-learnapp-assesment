@@ -31,16 +31,16 @@
 | `07-09 03:12:41Z` | `203.0.113.201` | **`AKIAI44QH8DHBEXAMPLE`** | `Boto3/1.34.51` (eu-west-1) | **`GetObject` `users-2026-07-09.csv.gz`** (**succeeded**). | **Attacker (Exfiltration #4 via backdoor key)** |
 
 ### How Legitimate vs Attacker Use Was Separated
-- **Legitimate (`report-exporter`):** Only `192.0.2.200`, only `eu-west-1`, always `aws-sdk-go-v2/1.30.3`, always `02:00–02:07 UTC`, strictly `ListObjects` + `PutObject` (never `GetObject`, never IAM, never `us-east-1`).
-- **Attacker:** Unknown IPs (`198.51.100.23`, `203.0.113.201`, plus probe `203.0.113.99`), `aws-cli` and `Boto3`, started 7 minutes after the public push, accessed `us-east-1` IAM/EC2, called `GetObject` on PII exports, and created a second access key.
+- **Legitimate (`report-exporter`):** Always `192.0.2.200`, always `eu-west-1`, always `aws-sdk-go-v2/1.30.3`, **all 18 events strictly inside `02:00–02:07 UTC`** (a 5–10 min nightly window), strictly `ListObjects` (on `learnapp-reports-prod` only) + `PutObject` (`.csv` / `.csv.gz`) — never `GetObject`, never IAM, never EC2, never `us-east-1`.
+- **Attacker:** All **22 events** occurred **outside the `02:00–02:15 UTC` job window**, from unknown IPs (`198.51.100.23`, `203.0.113.201`, plus probe `203.0.113.99`), using `aws-cli` and `Boto3`, started 7 minutes after the public push, attempted `us-east-1` IAM/EC2 (`RunInstances` — confirming compromise), read PII exports (`GetObject`), and created a second access key.
 
 ### What Remains a Risk
 1. **Backdoor key `AKIAI44QH8DHBEXAMPLE` is still active** and actively harvesting daily exports at ~03:10 UTC (1 hour after the job finishes!).
 2. **Stolen key is still in public GitHub history** (forks/clones/scrapers already copied it — rewriting history does not undo exposure).
-3. **`SelfManageKeysCompanyBaseline` allows any compromised IAM user to mint persistence keys.**
-4. **`svc-report-export` has `s3:GetObject` (unneeded — the job only writes!)** and `s3:ListAllMyBuckets` on `*`.
-5. **The developer's laptop (`local.env`) and any other keys in that repo** may also be exposed.
-6. **Check `learnapp-reports-prod`:** No `GetObject` appeared on `reports/` in this export, only `ListObjects`, though verify bucket versioning/CloudTrail completeness from 09 Jul `03:12Z` to containment.
+3. **`SelfManageKeysCompanyBaseline` has zero legitimate use case for a service user** — it allowed the attacker to mint a persistence key. Audit and remove it from all non-human IAM users company-wide.
+4. **Over-broad S3 permissions:** `svc-report-export` has `s3:ListAllMyBuckets` on `*` (a service should know its bucket names), `s3:ListBucket` on `learnapp-user-exports` (unused — it only lists `learnapp-reports-prod/reports/`), and `s3:GetObject` (unneeded — the job is write-only!).
+5. **Cross-log blast-radius pivot still required:** Search **all** AWS logs (CloudTrail management + **S3 data events across all buckets**, VPC Flow, ALB, GuardDuty) for attacker IPs (`198.51.100.23`, `203.0.113.201`, `203.0.113.99`) — especially `198.51.100.23` which tried `ec2:RunInstances` — and for **any** key created/updated during `07–09 Jul`.
+6. **The developer's laptop (`local.env`) and any other keys in that repo** may also be exposed.
 
 ---
 
@@ -48,31 +48,34 @@
 
 > **Timing advantage:** It is `06:00 UTC` on 9 Jul — we have **20 hours** before the next `02:00 UTC` job run!
 
-1. **Snapshot evidence (06:00–06:05 UTC):** Export full CloudTrail logs for account `111122223333` (especially `AKIAI44QH8DHBEXAMPLE` and `svc-report-export`) to an immutable forensics bucket. Notify Legal/DPO immediately (GDPR 72h clock ends `2026-07-12T06:00Z`).
-2. **Check IAM for any other persistence (06:05 UTC):** Run `aws iam list-access-keys --user-name svc-report-export`, check for any newly created roles/policies/SSH keys/service accounts, and verify no other keys were committed in the repo.
-3. **✂️ STEP WHERE ATTACKER ACCESS IS CUT (06:10 UTC):**
+1. **Snapshot evidence & cross-log pivot (06:00–06:05 UTC):** Export full CloudTrail logs (management + S3 data events across all buckets) for account `111122223333` to an immutable forensics bucket. Search for `198.51.100.23`, `203.0.113.201`, `203.0.113.99`, and both keys. Notify Legal/DPO immediately (GDPR 72h clock ends `2026-07-12T06:00Z`).
+2. **Audit IAM for any other persistence (06:05 UTC):** Run `aws iam list-access-keys --user-name svc-report-export` and check CloudTrail for any `CreateAccessKey` / `UpdateAccessKey` / `AssumeRole` / `GetSessionToken` across **all** IAM users in the `07–09 Jul` window.
+3. **✂️ STEP WHERE ATTACKER ACCESS & SESSIONS ARE CUT (06:10 UTC):**
    - **Pre-check:** Confirm only `192.0.2.200` is the legitimate egress IP of the `eu-west-1` `report-exporter` VM and no other service uses `svc-report-export`.
    - **Action A (immediate):** **Deactivate (not yet delete) the backdoor key `AKIAI44QH8DHBEXAMPLE`** (`aws iam update-access-key --status Inactive`). Zero production impact (the job does not use it).
-   - **Action B (immediate):** Attach an **explicit `Deny` inline policy** on `svc-report-export` blocking:
-     - All actions when `aws:SourceIp` is NOT `192.0.2.200/32`
-     - `s3:GetObject` (job only needs `ListBucket` + `PutObject`)
-     - `iam:CreateAccessKey`, `iam:UpdateAccessKey`, `iam:DeleteAccessKey`, `s3:ListAllMyBuckets`
-   - *Result:* Attacker access from `198.51.100.23`, `203.0.113.201`, and `203.0.113.99` is **completely cut immediately** while the job keeps working at `02:00 UTC`!
+   - **Action B (immediate):** Attach an **explicit `Deny` inline policy** on `svc-report-export` that:
+     - Denies **all actions** when `aws:SourceIp` is NOT `192.0.2.200/32`
+     - Denies **any STS session issued before cutover** (`aws:TokenIssueTime < "2026-07-09T06:10:00Z"`, matching `AWSRevokeOlderSessions`) — kills any session minted via the leaked key
+     - Denies `s3:GetObject`, `s3:DeleteObject`, `s3:ListAllMyBuckets`, `ec2:*`, and **all `iam:*` actions** (zero use case for this service)
+   - **Action C (immediate — bucket policy defense in depth):** Add S3 bucket policies on `learnapp-reports-prod` and `learnapp-user-exports` denying insecure HTTP (`aws:SecureTransport = false`) and denying `s3:GetObject`/`s3:DeleteObject` from `svc-report-export` / `report-exporter-role` (and allowing `s3:GetObject` only to authorized consumer roles).
+   - *Result:* Attacker access (and any prior session) from `198.51.100.23`, `203.0.113.201`, and `203.0.113.99` is **completely cut immediately** while the `02:00 UTC` job keeps writing!
 4. **Build target keyless auth (06:30–14:00 UTC):**
-   - Create an **EC2 IAM role (`report-exporter-role`)** with least privilege only: `s3:PutObject` on `arn:aws:s3:::learnapp-reports-prod/reports/*` and `arn:aws:s3:::learnapp-user-exports/exports/*`, plus `s3:ListBucket` scoped with `s3:prefix` condition. Enforce **IMDSv2 (`http_tokens = required`)**.
-   - Attach the instance profile to the `report-exporter` VM.
-   - Update `report-exporter` config to remove static `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (Go SDK v2 automatically uses the EC2 instance role).
-   - *(Pre-check before cutover:)* Run a dry-run test (`--dry-run` or staging prefix upload) from the VM verifying the instance role succeeds via `sts:GetCallerIdentity` and `PutObject`.
-5. **Monitor one clean keyless production run (10 Jul `02:00–02:15 UTC`):** Confirm `CloudTrail` shows `assumed-role/report-exporter-role/...` succeeding with `reports/2026-07-10.csv` and `exports/users-2026-07-10.csv.gz` written on time.
+   - Create an **EC2 IAM role (`report-exporter-role`)** with **zero IAM permissions**, **zero `ListAllMyBuckets`**, **zero `GetObject`**, and **exact object-suffix scoping**:
+     - `s3:PutObject` on `arn:aws:s3:::learnapp-reports-prod/reports/*.csv`
+     - `s3:PutObject` on `arn:aws:s3:::learnapp-user-exports/exports/users-*.csv.gz` *(note: `.csv.gz`, not `.csv`!)*
+     - `s3:ListBucket` on `arn:aws:s3:::learnapp-reports-prod` **only**, conditioned on `s3:prefix = reports/*` (until app team removes the `ListObjects` call completely)
+   - Enforce **IMDSv2 (`http_tokens = required`)**, attach the instance profile to the VM, and update `report-exporter` to drop static keys (Go SDK v2 uses the EC2 instance role automatically).
+   - *Fallback only if the app cannot switch roles before `02:00 UTC`:* Mint one temporary IP-locked (`192.0.2.200/32`), suffix-scoped key with zero IAM permissions, and delete it immediately after role cutover (prefer direct role cutover with our 20-hour window!).
+   - *(Pre-check before cutover:)* Test `sts:GetCallerIdentity` and a dry-run/staging `PutObject` from the VM using the instance role.
+5. **Monitor one clean keyless production run (10 Jul `02:00–02:15 UTC`):** Confirm CloudTrail shows `assumed-role/report-exporter-role/...` succeeding with `reports/2026-07-10.csv` and `exports/users-2026-07-10.csv.gz` delivered on time.
 6. **🗑️ STEP WHERE OLD CREDENTIALS ARE DELETED (10 Jul `02:30 UTC`):**
    - **Pre-check:** Verify CloudTrail shows **0 legitimate calls** using `AKIAIOSFODNN7EXAMPLE` during the 10 Jul `02:00 UTC` run, and Finance + customer-success exports arrived intact.
-   - **Action:** Delete **both** access keys (`AKIAIOSFODNN7EXAMPLE` and `AKIAI44QH8DHBEXAMPLE`) and delete the IAM user `svc-report-export` completely.
+   - **Action:** Delete **every** access key created/used in the window (`AKIAIOSFODNN7EXAMPLE` and `AKIAI44QH8DHBEXAMPLE`) and delete the IAM user `svc-report-export` completely.
 7. **Hardening & cleanup (Day 2–5):**
-   - Remove `SelfManageKeysCompanyBaseline` company-wide (move service accounts to IAM roles / IRSA / OIDC).
+   - Remove `SelfManageKeysCompanyBaseline` from all service users company-wide (move workloads to IAM roles / IRSA / OIDC).
    - Fix GitHub secret-scanning routing to an actively monitored security/PagerDuty alias; enable GitHub **push protection**.
    - Make the repo private or purge `local.env` from git history (after rotation, as hygiene only) and scrub `local.env` off `dev-intern`'s laptop.
-   - Add KMS CMK + bucket policy denying `GetObject` except to authorized consumer roles.
-   - Enable the CloudTrail detection rule in `detection.sql` (and route GuardDuty findings to Slack/PagerDuty).
+   - Add KMS CMKs on both buckets and enable the CloudTrail detection rule in `detection.sql` (+ GuardDuty → Slack/PagerDuty).
 
 ---
 

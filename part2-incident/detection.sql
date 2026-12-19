@@ -1,10 +1,11 @@
 -- Part 2, Task 3: Early-warning detection rule (Athena SQL / CloudTrail Lake compatible)
 -- Works directly against standard CloudTrail JSONL schema provided in part2-incident/cloudtrail.jsonl.
 --
--- Catches ANY of three high-signal abuse indicators on IAM user access keys:
+-- Catches ANY of four high-signal abuse indicators on IAM user access keys:
 --   1. Backdoor persistence: iam:CreateAccessKey / UpdateAccessKey succeeding on any service user
 --   2. Unexpected source IP: svc-report-export calling AWS from outside its known NAT IP (192.0.2.200)
---   3. Unauthorized data access or recon: s3:GetObject on export buckets or denied IAM/EC2 probes
+--   3. Out-of-window activity: svc-report-export running outside its 02:00-02:15 UTC nightly job window
+--   4. Unauthorized data access or recon: s3:GetObject on export buckets or denied IAM/EC2 probes
 --
 -- Schedule: run every 5 minutes (or convert eventName/sourceIPAddress predicates to EventBridge -> SNS/PagerDuty
 -- for <60 second alerting).
@@ -32,6 +33,9 @@ SELECT
          AND eventName = 'GetObject'
          AND requestParameters.bucketName = 'learnapp-user-exports'
       THEN 'HIGH: Unexpected PII export download by write-only service user'
+    WHEN userIdentity.userName = 'svc-report-export'
+         AND substr(eventTime, 12, 5) NOT BETWEEN '02:00' AND '02:15'
+      THEN 'HIGH: Service account called outside 02:00-02:15 UTC nightly window'
     WHEN errorCode IN ('AccessDenied', 'Client.UnauthorizedOperation')
       THEN 'MEDIUM: Denied IAM/EC2 recon or privilege escalation attempt'
     ELSE 'LOW: Review'
@@ -46,6 +50,11 @@ WHERE
     OR (
       userIdentity.userName = 'svc-report-export'
       AND sourceIPAddress <> '192.0.2.200'
+    )
+    -- Service user called outside expected 02:00-02:15 UTC nightly batch window
+    OR (
+      userIdentity.userName = 'svc-report-export'
+      AND substr(eventTime, 12, 5) NOT BETWEEN '02:00' AND '02:15'
     )
     -- Write-only exporter reading PII exports (even if attacker somehow originated from the VM IP)
     OR (
