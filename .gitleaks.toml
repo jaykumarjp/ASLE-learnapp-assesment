@@ -1,14 +1,18 @@
 # Surgical allowlist for fictional AWS documentation/exercise key IDs quoted in write-ups.
 # No folders or rules are disabled. Every other secret triggers CI failure.
+# Uses [allowlist] (singular) for gitleaks v8.24.3 compatibility.
+
+title = "learnapp security submission gitleaks config"
 
 [extend]
 useDefault = true
 
-[[allowlists]]
-description = "Fictional IAM key IDs referenced by name in Part 2, Part 4, and README write-ups (no secret values committed)."
+[allowlist]
+description = "Fictional IAM key IDs referenced by name in Part 2, Part 4, Part 5, and README write-ups (no secret values committed)."
+regexTarget = "secret"
 regexes = [
-  '''AKIAIOSFODNN7EXAMPLE''',
-  '''AKIAI44QH8DHBEXAMPLE''',
-  '''AKIAQ4QUOTESVC7XJK3M''',
-  '''AKIAZ7FIXTURE5TESTX2''',
+  '''^AKIAIOSFODNN7EXAMPLE$''',
+  '''^AKIAI44QH8DHBEXAMPLE$''',
+  '''^AKIAQ4QUOTESVC7XJK3M$''',
+  '''^AKIAZ7FIXTURE5TESTX2$''',
 ]
