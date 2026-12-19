@@ -38,17 +38,17 @@ Query method: Python 3.12 script grouping rows by `(host, path, method, status, 
 - **Why IP rate limiting alone is the *wrong primary tool* here:**
   - On Cloudflare Pro, rate limiting only counts by **IP + `cf.colo.id`** with a max window of **60 seconds**. The attacker ran at **max 3 req/min (14 req/hr)** — even a very tight `5 req/60s` rule would **never trigger**, while `POST /api/v1/auth/` stuffing (`AS64501`, 60 IPs, max 4 req/min/IP) bypassed `30/60s` the same way!
 - **What we still put in `zone.tf` (2 of 2 Pro rules):**
-  1. **Login (`/api/v1/auth/`):** Raised from `30` to **`60 req / 60s` per IP+colo** (`managed_challenge` / `block` — note: `block` for 600s for API clients that cannot render challenges; `60/60s` stops fast single-IP floods while letting 40+ student school NATs log in during class hours).
-  2. **Voucher check (`/api/v2/vouchers/check`):** Added **`10 req / 60s` per IP+colo** (`block`, `mitigation_timeout = 600`) to stop high-rate burst scraping immediately (3× normal single-user retries). Real fix lives in the API: high-entropy codes, authentication, per-account rate limits, and Turnstile.
+  1. **Auth endpoints (`/api/v1/auth/` — covers login, OTP, forgot-password):** Raised from `30` to **`60 req / 60s` per IP+colo** (`block`, `mitigation_timeout = 600`) to stop fast single-IP floods without locking out 40+ student school NATs. Stricter per-account/per-email limits (e.g. 5 failed logins or 3 OTP resends per 15 min) **must** live in the app.
+  2. **Voucher check (`/api/v2/vouchers/check`):** Added **`10 req / 60s` per IP+colo** (`block`, `mitigation_timeout = 600`) to stop high-rate burst scraping immediately (plus a temporary tactical `python-httpx/` UA block — trivially spoofable, not a durable control). Real fix lives in the API: high-entropy codes, authentication, per-account rate limits, and Turnstile.
 
-*(Note: Cloudflare Pro rate-limit expressions cannot filter on `method`, `ip.src`, or `user_agent` — verified in `zone.tf`.)*
+*(Note: Cloudflare Pro rate-limit expressions cannot filter on `method`, `ip.src`, or `user_agent` — verified in `zone.tf`. Also added a temporary `AS64501` ASN block with a `2026-08-10` review date to contain distributed stuffing immediately until app-layer protections ship.)*
 
 ---
 
 ## Task 4 — Secrets in URLs (`GET /api/v1/media/download?access_token=...`) — 5 Lines
 
-1. **207 requests** carry HS256 JWTs (`access_token`) in the query string — HTTPS only encrypts them in transit, **not** after termination.
-2. Query strings are written in plaintext to **Cloudflare edge logs, ALB/Ingress logs, proxies, CDN caches, browser history, and `Referer` headers**.
-3. Anyone with read access to logs or analytics can replay valid tokens before expiry (`exp`) to access user-scoped lessons (`sub` IDs).
-4. **App fix:** Send the JWT in an `Authorization: Bearer <token>` header (or short-lived opaque cookie), or mint single-use, resource-scoped CloudFront/S3 pre-signed URLs with short TTL (≤60s).
-5. **Edge fix:** Configure Cloudflare Transform/URL-redaction rules (where supported) or strip `access_token` from edge/origin log pipelines and reject query-string tokens once mobile v6 migrates (keep logging masked meanwhile).
+1. **207 requests** carry HS256 JWTs (`access_token`) in the query string — HTTPS encrypts them from **ISPs/routers on the wire**, **not** after TLS termination.
+2. Query strings are logged in plaintext by **Cloudflare edge logs, ALB/Ingress logs, TLS-inspecting proxies, CDN caches, browser history, and `Referer` headers** — any reader can replay them before expiry.
+3. Also keep JWT payloads free of sensitive PII (JWT payloads are only base64url-encoded, not encrypted).
+4. **App fix:** Send the JWT in an **`Authorization: Bearer <token>` header** (preferred over `POST` for `GET` downloads/caching/range requests) or mint short-lived (≤60s) resource-scoped pre-signed URLs.
+5. **Edge fix:** Strip/redact `access_token` in edge and origin log pipelines immediately, and reject query-string tokens at the edge once mobile v6 migrates.

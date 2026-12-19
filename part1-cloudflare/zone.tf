@@ -40,7 +40,8 @@ resource "cloudflare_ruleset" "custom_waf" {
     enabled     = true
   }
 
-  # 2 — Re-enabled (was disabled): blocks xmlrpc.php system.multicall amplification (150 requests / ~75k checks)
+  # 2 — Re-enabled (was disabled): blocks xmlrpc.php system.multicall amplification (150 requests / ~75k checks).
+  # If marketing proves a specific plugin requires XML-RPC, allow only from verified IP/service via a narrow exception.
   rules {
     description = "Block xmlrpc"
     expression  = "(http.host eq \"www.learnapp.example\" and lower(http.request.uri.path) contains \"/xmlrpc.php\")"
@@ -70,10 +71,11 @@ resource "cloudflare_ruleset" "custom_waf" {
     enabled = true
   }
 
-  # 5 — Fixed: do NOT block okhttp/4.x on /api/v1/media/download (restores Android background downloader until v6)
+  # 5 — Fixed: do NOT block okhttp/4.x on /api/v1/media/download (restores Android background downloader until v6).
+  # Includes tactical block for python-httpx/ (voucher scraper UA); note UA blocking is trivially spoofable.
   rules {
     description = "Block scripted clients except Android media downloader"
-    expression  = "(http.user_agent contains \"curl/\" or http.user_agent contains \"Go-http-client\" or http.user_agent contains \"zgrab\" or (starts_with(http.user_agent, \"okhttp/\") and not (http.host eq \"api.learnapp.example\" and http.request.uri.path eq \"/api/v1/media/download\")))"
+    expression  = "(http.user_agent contains \"curl/\" or http.user_agent contains \"Go-http-client\" or http.user_agent contains \"python-httpx/\" or http.user_agent contains \"zgrab\" or (starts_with(http.user_agent, \"okhttp/\") and not (http.host eq \"api.learnapp.example\" and http.request.uri.path eq \"/api/v1/media/download\")))"
     action      = "block"
     enabled     = true
   }
@@ -110,11 +112,12 @@ resource "cloudflare_ruleset" "custom_waf" {
     enabled     = true
   }
 
-  # 10 — Merged active incident IOCs (2026-07 logs) replacing 3 stale IOC rules (#10/#11/#12)
-  # Note: move longer-lived IOC sets to Cloudflare Account IP Lists during next refactor.
+  # 10 — TEMPORARY (review/expire: 2026-08-10): active incident IOC IPs + stuffing ASN AS64501 (60 IPs / 900 attempts).
+  # Cloudflare custom rules have no native TTL; track expiry in PR reviews and move long-lived IOCs to Account IP Lists.
+  # Before keeping AS64501 blocked long-term, confirm no legitimate customers share it (hosting/VPN vs consumer ISP).
   rules {
-    description = "Block active incident attacker IPs (2026-07)"
-    expression  = "(ip.src in {198.51.100.210 198.51.100.211 203.0.113.200 198.51.100.77 203.0.113.45 203.0.113.46})"
+    description = "Temp block active attacker IPs and AS64501 (review 2026-08-10)"
+    expression  = "(ip.src in {198.51.100.210 198.51.100.211 203.0.113.200 198.51.100.77 203.0.113.45 203.0.113.46} or ip.src.asnum eq 64501)"
     action      = "block"
     enabled     = true
   }
@@ -162,8 +165,8 @@ resource "cloudflare_ruleset" "rate_limit" {
   kind        = "zone"
   phase       = "http_ratelimit"
 
-  # 1 — Raised from 30 to 60/60s to stop blocking school NAT IPs (40+ students behind one IP, e.g. 203.0.113.150).
-  # Note: distributed low-rate stuffing (AS64501, 4 req/min/IP) must be stopped in the app (per-account lockout + Turnstile + MFA).
+  # 1 — Covers login, OTP, and forgot-password under /api/v1/auth/. Raised 30 -> 60/60s to avoid blocking school NAT IPs
+  # (40+ students behind one IP, e.g. 203.0.113.150). Per-account limits for login/OTP/reset MUST be enforced in the app.
   rules {
     description = "Login burst rate limit (school-NAT safe)"
     expression  = "(http.host eq \"api.learnapp.example\" and starts_with(http.request.uri.path, \"/api/v1/auth/\"))"
