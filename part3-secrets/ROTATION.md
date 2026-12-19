@@ -35,3 +35,7 @@ Maintain two identical least-privilege Postgres roles (`orders_app_a` and `order
 ## Honest Rollback Procedure
 - **During rolling restart:** If `/readyz` fails on the surge pod, Kubernetes **halts the rollout automatically** — all 3 old pods stay serving on `orders_app_a` (`AWSPREVIOUS`), which is still valid in Postgres!
 - **After rollout:** Flipping `AWSCURRENT` back to `AWSPREVIOUS` works cleanly **only because** `orders_app_a`'s password was never overwritten yet (unlike single-user rotation, where restoring `AWSPREVIOUS` in Secrets Manager does **not** revert the password inside Postgres!).
+
+## Note on Validation & Future Zero-Password Option
+- **Staging validation first:** I have hands-on experience with AWS IAM roles and Secrets Manager, and recommend validating this exact alternating-users rotation Lambda + Reloader rollout end-to-end in staging (including RDS `max_connections` and `/readyz` failure behavior) before enabling it in production.
+- **Long-term zero-password option (requires app change):** Once `orders-api` can refresh credentials on new connections instead of reading `DB_PASSWORD` once at startup, consider **RDS IAM Database Authentication** (15-minute short-lived tokens minted via the pod's IRSA role) to eliminate static DB passwords completely.
