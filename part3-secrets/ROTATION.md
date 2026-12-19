@@ -21,8 +21,8 @@ Maintain two identical least-privilege Postgres roles (`orders_app_a` and `order
 3. **External Secrets syncs (`refreshInterval: 5m`):**
    - ESO updates Kubernetes Secret `orders-db` with `DB_USER=orders_app_b` and the new `DB_PASSWORD`.
 4. **Stakater Reloader triggers graceful rolling restart:**
-   - Deployment annotation `secret.reloader.stakater.com/reload: "orders-db"` updates pod template hash.
-   - `maxSurge: 1`, `maxUnavailable: 0` brings up 1 new pod (using `orders_app_b`), waits for `/readyz` (real DB query!) to pass, drains old pod (`preStop: sleep 10`, `terminationGracePeriodSeconds: 60`), then repeats for replicas 2 and 3.
+   - Deployment annotation `secret.reloader.stakater.com/reload: "orders-db"` (targeted — avoids unnecessary restarts from `reloader.stakater.com/auto: "true"`) updates pod template hash.
+   - `maxSurge: 1`, `maxUnavailable: 0`, plus a **`PodDisruptionBudget` (`minAvailable: 2`)** brings up 1 new pod (using `orders_app_b`), waits for `/readyz` (real DB query!) to pass, drains old pod (`preStop: sleep 10`, `terminationGracePeriodSeconds: 60`), then repeats for replicas 2 and 3.
 5. **Wait & verify before the old user (`orders_app_a`) is ever modified:**
    - Confirm **all 3 replicas** are running the new ReplicaSet revision with `DB_USER=orders_app_b`.
    - Query Postgres `pg_stat_activity` confirming **0 active sessions** remain for `orders_app_a`:
@@ -37,5 +37,5 @@ Maintain two identical least-privilege Postgres roles (`orders_app_a` and `order
 - **After rollout:** Flipping `AWSCURRENT` back to `AWSPREVIOUS` works cleanly **only because** `orders_app_a`'s password was never overwritten yet (unlike single-user rotation, where restoring `AWSPREVIOUS` in Secrets Manager does **not** revert the password inside Postgres!).
 
 ## Note on Validation & Future Zero-Password Option
-- **Staging validation first:** I have hands-on experience with AWS IAM roles and Secrets Manager, and recommend validating this exact alternating-users rotation Lambda + Reloader rollout end-to-end in staging (including RDS `max_connections` and `/readyz` failure behavior) before enabling it in production.
+- **Staging validation first:** I have hands-on experience with AWS IAM roles and Secrets Manager, and recommend testing `aws secretsmanager rotate-secret` end-to-end in staging (confirming 0 auth errors, RDS `max_connections` headroom, and `/readyz` failure behavior) before enabling the prod schedule.
 - **Long-term zero-password option (requires app change):** Once `orders-api` can refresh credentials on new connections instead of reading `DB_PASSWORD` once at startup, consider **RDS IAM Database Authentication** (15-minute short-lived tokens minted via the pod's IRSA role) to eliminate static DB passwords completely.
